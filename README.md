@@ -69,10 +69,11 @@ The skill teaches the operational workflow, including when to call `workspace_re
 ## ⚙️ What it does
 
 ```mermaid
-flowchart LR
+%%{init: {"flowchart": {"nodeSpacing": 20, "rankSpacing": 26, "diagramPadding": 8, "curve": "basis"}, "themeVariables": {"fontSize": "14px"}}}%%
+flowchart TB
     request["📝 Native OMP<br/>write request"]
-    policy["🛡️ New filename policy"]
-    blocked["⛔ Block or warn on repeated<br/>namespace and semantic tokens"]
+    policy{"🛡️ New filename policy<br/>block, warn, or pass?"}
+    blocked["⛔ Write blocked<br/>concise filename suggested"]
     native["✏️ Native OMP write<br/>runs normally"]
     result{"Native write result"}
     failed["❌ Failed write"]
@@ -81,14 +82,25 @@ flowchart LR
     signal{"Confirmed replacement signal?"}
     versioned["🔁 Automatic versioned sibling<br/>worker.v2.js supersedes worker.v1.js"]
     explicit["📋 Explicit renamed replacement<br/>workspace_replacement_plan"]
-    archive["📁 Copy old file to history<br/><br/>↓<br/><br/>🔐 Verify SHA-256<br/><br/>↓<br/><br/>📄 Write entry metadata<br/><br/>↓<br/><br/>🗑️ Remove old active copy<br/><br/>↓<br/><br/>📖 Append HISTORY.md<br/>and manifest.jsonl"]
+    copy["📁 Copy old file to history"]
+    verify["🔐 Verify SHA-256"]
+    metadata["📄 Write entry metadata"]
+    remove["🗑️ Remove old active copy"]
+    ledger["📖 Append HISTORY.md<br/>and manifest.jsonl"]
 
-    request --> policy --> blocked
-    request --> native --> result
+    request --> policy
+    policy -- "block" --> blocked
+    policy -- "warn or pass" --> native
+    native --> result
     result -- "failed" --> failed --> untouched
     result -- "successful" --> success --> signal
-    signal -- "versioned sibling" --> versioned --> archive
-    signal -- "declared rename" --> explicit --> archive
+    signal -- "versioned sibling" --> versioned --> archiveFlow
+    signal -- "declared rename" --> explicit --> archiveFlow
+
+    subgraph archiveFlow["Verified archive lifecycle"]
+        direction LR
+        copy --> verify --> metadata --> remove --> ledger
+    end
 
     classDef entry fill:#111c2d,stroke:#58a6ff,color:#f0f6fc,stroke-width:2px
     classDef policy fill:#0d2038,stroke:#58a6ff,color:#f0f6fc,stroke-width:2px
@@ -103,8 +115,9 @@ flowchart LR
     class native,result,success safe
     class blocked,failed danger
     class signal,versioned,explicit signal
-    class archive archive
+    class copy,verify,metadata,remove,ledger archive
     class untouched neutral
+    style archiveFlow fill:#0d1117,stroke:#d29922,color:#f0f6fc
 ```
 
 > [!NOTE]
@@ -116,8 +129,8 @@ The directory is treated as the namespace.
 
 | | Path |
 |---|---|
-| **Bad** | `local-service/model/local-service-model-agent-agent-request.v1.py` |
-| **Suggested** | `local-service/model/agent-request.v1.py` |
+| ❌ **Bad** | `local-service/model/local-service-model-agent-agent-request.v1.py` |
+| ✅ **Suggested** | `local-service/model/agent-request.v1.py` |
 
 - Removes repeated semantic tokens.
 - Removes namespace already supplied by parent directories.
