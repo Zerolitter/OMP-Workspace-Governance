@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "enabled": true,
+  "naming": {
+    "mode": "block",
+    "parentDepth": 4,
+    "maxFilenameLength": 120
+  },
+  "lifecycle": {
+    "enabled": true,
+    "autoArchiveVersionedSiblings": false,
+    "versionedSiblingMode": "nearest-older",
+    "archiveLocation": "external",
+    "workspaceArchiveDirectory": ".workspace-history",
+    "maxArchiveFileBytes": 8388608,
+    "maxCandidatesPerWrite": 5,
+    "maxSummaryLength": 180,
+    "planTtlMinutes": 15
+  },
+  "exclude": [
+    ".git",
+    ".git/**",
+    ".omp",
+    ".omp/**",
+    ".workspace-history",
+    ".workspace-history/**",
+    "**/build/**",
+    "**/coverage/**",
+    "**/dist/**",
+    "**/node_modules/**",
+    "**/target/**",
+    "**/vendor/**"
+  ]
+}

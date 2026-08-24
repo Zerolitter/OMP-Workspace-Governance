@@ -1,0 +1,42 @@
+{
+  "name": "omp-workspace-governance",
+  "version": "0.1.0",
+  "description": "An opt-in OMP extension that keeps AI-authored workspaces clean by enforcing concise filenames and archiving confirmed superseded files outside the active scan tree.",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "omp",
+    "oh-my-pi",
+    "coding-agent",
+    "workspace",
+    "file-lifecycle",
+    "filename-policy",
+    "history",
+    "provenance"
+  ],
+  "files": [
+    "src",
+    "examples",
+    "tests",
+    "scripts",
+    "README.md",
+    "PRIVACY.md",
+    "SECURITY.md",
+    "PUBLIC_RELEASE_AUDIT.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "omp": {
+    "extensions": [
+      "./src/index.js"
+    ]
+  },
+  "scripts": {
+    "test": "node --test \"tests/*.test.js\"",
+    "check": "node --check src/index.js && node --check src/core.js && node --check src/history.js && npm run test && npm run release:audit",
+    "release:audit": "node scripts/release-audit.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
