@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "An opt-in OMP extension that keeps AI-authored workspaces clean by enforcing concise filenames and archiving confirmed superseded files outside the active scan tree.",
   "type": "module",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "keywords": [
     "omp",
     "oh-my-pi",
@@ -32,8 +32,8 @@
     ]
   },
   "scripts": {
-    "test": "node --test \"tests/*.test.js\"",
-    "test:coverage": "node --test --experimental-test-coverage --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./scripts/coverage-gate.mjs --test-reporter-destination=stderr \"tests/*.test.js\"",
+    "test": "node --test",
+    "test:coverage": "node --test --experimental-test-coverage --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./scripts/coverage-gate.mjs --test-reporter-destination=stderr",
     "check": "node --check src/index.js && node --check src/core.js && node --check src/history.js && node --check scripts/coverage-gate.mjs && npm run test:coverage && npm run release:audit",
     "release:audit": "node scripts/release-audit.mjs"
   },

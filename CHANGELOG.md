@@ -8,6 +8,8 @@
 - Enforce a strict 250-case cross-format acceptance matrix and source coverage thresholds.
 - Add command, archive failure, restore tamper, pruning, concurrency, property, and Windows path tests.
 - Run package checks across Node 20, 22, and 24 on Windows, Linux, and macOS in CI.
+- Change the project license from MIT to Apache License 2.0.
+- Use native test discovery so the coverage suite runs on Node 20.
 
 ## 0.1.0 — 2026-08-24
 

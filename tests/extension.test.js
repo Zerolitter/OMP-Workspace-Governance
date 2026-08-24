@@ -13,7 +13,7 @@ import {
   makePi,
   makeProject,
   simulateSuccessfulWrite,
-} from "./test-helpers.js";
+} from "./helpers.js";
 
 
 test("filename policy blocks repeated public-generic namespaces", async (t) => {

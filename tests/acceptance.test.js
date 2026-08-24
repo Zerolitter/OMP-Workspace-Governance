@@ -10,7 +10,7 @@ import {
   FILE_TYPES,
   TOTAL_ACCEPTANCE_CASES,
 } from "./acceptance-matrix.js";
-import { emit, makeContext, makePi, makeProject, simulateSuccessfulWrite } from "./test-helpers.js";
+import { emit, makeContext, makePi, makeProject, simulateSuccessfulWrite } from "./helpers.js";
 
 test("all 250 cross-format acceptance cases satisfy filename governance", async (t) => {
   const project = await makeProject();

@@ -259,4 +259,4 @@ This release targets the current OMP extension model used by OMP 18.x: package `
 
 ## License
 
-MIT
+Apache License 2.0

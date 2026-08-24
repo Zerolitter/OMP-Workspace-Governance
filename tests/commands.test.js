@@ -6,7 +6,7 @@ import test from "node:test";
 
 import workspaceGovernance from "../src/index.js";
 import { archiveCandidates } from "../src/history.js";
-import { makeContext, makePi, makeProject, runCommand } from "./test-helpers.js";
+import { makeContext, makePi, makeProject, runCommand } from "./helpers.js";
 
 async function makeEmptyWorkspace(t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "wg-command-test-"));
