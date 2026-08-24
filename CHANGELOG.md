@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.1 — 2026-08-24
+
 - Isolate pending writes, replacement plans, project locks, and config-error tracking per extension registration.
 - Reset recovered config errors and cap remembered invalid-project diagnostics.
 - Report missing archive candidates accurately without weakening realpath containment checks.

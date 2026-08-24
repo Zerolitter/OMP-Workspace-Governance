@@ -1,6 +1,6 @@
 {
   "name": "omp-workspace-governance",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "An opt-in OMP extension that keeps AI-authored workspaces clean by enforcing concise filenames and archiving confirmed superseded files outside the active scan tree.",
   "type": "module",
   "license": "Apache-2.0",
