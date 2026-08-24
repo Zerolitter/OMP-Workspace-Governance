@@ -30,6 +30,7 @@ The script does not prove that prose is non-sensitive. A maintainer must still r
 .gitattributes
 .gitignore
 src/
+skills/
 tests/
 scripts/
 examples/

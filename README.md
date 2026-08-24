@@ -26,6 +26,17 @@
 > [!IMPORTANT]
 > The extension contains no project files and makes no network or external model calls. It ships generic source, synthetic tests, example configuration, and documentation only.
 
+## 🧠 Bundled agent skill
+
+Linking the extension also exposes the [`workspace-governance`](skills/workspace-governance/SKILL.md) skill. OMP loads it on demand when an agent works with governed filenames, replacement plans, archive IDs, restores, pruning, or scanner exclusions.
+
+| Discovery | Usage |
+|---|---|
+| Automatic when the skill description matches the task | Ask naturally about naming, replacing, archiving, or restoring files |
+| Explicit through OMP's skill command | `/skill:workspace-governance` |
+
+The skill teaches the operational workflow, including when to call `workspace_replacement_plan`, why superseded files must not be deleted manually, and which tool results prove that verified archival completed.
+
 <table>
 <tr>
 <td width="50%" valign="top">

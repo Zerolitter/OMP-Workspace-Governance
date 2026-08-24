@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Bundle a project-aware `workspace-governance` agent skill with the extension package.
+
 ## 0.1.1 — 2026-08-24
 
 - Isolate pending writes, replacement plans, project locks, and config-error tracking per extension registration.

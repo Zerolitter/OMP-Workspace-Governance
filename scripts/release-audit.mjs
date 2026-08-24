@@ -28,6 +28,7 @@ const allowedDirectories = new Map([
   ["tests", new Set([".js"])],
   ["scripts", new Set([".mjs"])],
   ["examples", new Set([".json"])],
+  ["skills", new Set([".md"])],
 ]);
 const forbiddenBasenames = new Set([
   ".env",
@@ -136,8 +137,28 @@ try {
   if (!Array.isArray(packageJson.omp?.extensions) || packageJson.omp.extensions[0] !== "./src/index.js") {
     errors.push("package.json: omp.extensions must point to ./src/index.js");
   }
+  if (!Array.isArray(packageJson.files) || !packageJson.files.includes("skills")) {
+    errors.push("package.json: files must include bundled skills");
+  }
 } catch (error) {
   errors.push(`package.json: ${error instanceof Error ? error.message : String(error)}`);
+}
+
+try {
+  const skillText = await fs.readFile(path.join(root, "skills", "workspace-governance", "SKILL.md"), "utf8");
+  const frontmatter = skillText.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  if (!frontmatter) {
+    errors.push("skills/workspace-governance/SKILL.md: missing YAML frontmatter");
+  } else {
+    if (!/^name:\s*workspace-governance\s*$/m.test(frontmatter[1])) {
+      errors.push("skills/workspace-governance/SKILL.md: unexpected skill name");
+    }
+    if (!/^description:\s*>?\s*$/m.test(frontmatter[1])) {
+      errors.push("skills/workspace-governance/SKILL.md: description is required");
+    }
+  }
+} catch {
+  errors.push("skills/workspace-governance/SKILL.md: bundled skill is missing");
 }
 
 const ownHome = os.homedir();
