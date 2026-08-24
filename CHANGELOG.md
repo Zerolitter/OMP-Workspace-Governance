@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Isolate pending writes, replacement plans, project locks, and config-error tracking per extension registration.
+- Reset recovered config errors and cap remembered invalid-project diagnostics.
+- Report missing archive candidates accurately without weakening realpath containment checks.
+- Enforce a strict 250-case cross-format acceptance matrix and source coverage thresholds.
+- Add command, archive failure, restore tamper, pruning, concurrency, property, and Windows path tests.
+- Run package checks across Node 20, 22, and 24 on Windows, Linux, and macOS in CI.
+
 ## 0.1.0 — 2026-08-24
 
 Initial public source release.

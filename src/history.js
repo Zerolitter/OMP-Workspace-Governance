@@ -272,9 +272,6 @@ async function archiveOne({ cwd, historyRoot, config, candidate, replacementPath
   if (!isInside(cwd, source) || source === replacement) {
     return { status: "skipped", source, warning: "candidate is outside the workspace or equals the replacement" };
   }
-  if (!(await isFilesystemPathInside(cwd, source))) {
-    return { status: "skipped", source, warning: "candidate escapes the workspace through a symlink" };
-  }
 
   const originalRelative = normalizeRelativePath(cwd, source);
   if (isExcluded(originalRelative, config)) {
@@ -290,6 +287,9 @@ async function archiveOne({ cwd, historyRoot, config, candidate, replacementPath
 
   if (!stat.isFile() || stat.isSymbolicLink()) {
     return { status: "skipped", source, warning: `non-regular file was preserved: ${originalRelative}` };
+  }
+  if (!(await isFilesystemPathInside(cwd, source))) {
+    return { status: "skipped", source, warning: "candidate escapes the workspace through a symlink" };
   }
   if (stat.size > config.lifecycle.maxArchiveFileBytes) {
     return {

@@ -28,10 +28,7 @@ import {
 } from "./history.js";
 
 const EXTENSION_LABEL = "Workspace Governance";
-const pendingWrites = new Map();
-const replacementPlans = new Map();
-const projectLocks = new Map();
-const configErrorsShown = new Set();
+const MAX_TRACKED_CONFIG_ERRORS = 100;
 
 async function pathExists(filePath) {
   try {
@@ -101,19 +98,6 @@ function parseWords(args) {
     .filter(Boolean);
 }
 
-function pruneExpiredPlans() {
-  const now = Date.now();
-  for (const [key, plan] of replacementPlans) {
-    if (plan.expiresAt <= now) replacementPlans.delete(key);
-  }
-}
-
-function pruneExpiredPendingWrites() {
-  const now = Date.now();
-  for (const [key, pending] of pendingWrites) {
-    if (pending.expiresAt <= now) pendingWrites.delete(key);
-  }
-}
 
 function deduplicateCandidates(candidates) {
   const seen = new Set();
@@ -243,18 +227,6 @@ async function validateExplicitCandidates({ cwd, replacement, supersedes, summar
   return deduplicateCandidates(candidates);
 }
 
-function withProjectLock(cwd, work) {
-  const key = projectId(cwd);
-  const previous = projectLocks.get(key) ?? Promise.resolve();
-  const current = previous
-    .catch(() => undefined)
-    .then(work)
-    .finally(() => {
-      if (projectLocks.get(key) === current) projectLocks.delete(key);
-    });
-  projectLocks.set(key, current);
-  return current;
-}
 
 function appendResultText(content, text) {
   return [...content, { type: "text", text }];
@@ -297,6 +269,48 @@ function notifyError(ctx, error) {
  */
 export default function workspaceGovernance(pi) {
   const z = pi.zod;
+  const pendingWrites = new Map();
+  const replacementPlans = new Map();
+  const projectLocks = new Map();
+  const configErrorsShown = new Map();
+
+  function pruneExpiredPlans() {
+    const now = Date.now();
+    for (const [key, plan] of replacementPlans) {
+      if (plan.expiresAt <= now) replacementPlans.delete(key);
+    }
+  }
+
+  function pruneExpiredPendingWrites() {
+    const now = Date.now();
+    for (const [key, pending] of pendingWrites) {
+      if (pending.expiresAt <= now) pendingWrites.delete(key);
+    }
+  }
+
+  function withProjectLock(cwd, work) {
+    const key = projectId(cwd);
+    const previous = projectLocks.get(key) ?? Promise.resolve();
+    const current = previous
+      .catch(() => undefined)
+      .then(work)
+      .finally(() => {
+        if (projectLocks.get(key) === current) projectLocks.delete(key);
+      });
+    projectLocks.set(key, current);
+    return current;
+  }
+
+  function shouldNotifyConfigError(cwd, message) {
+    const key = projectId(cwd);
+    const repeated = configErrorsShown.get(key) === message;
+    configErrorsShown.delete(key);
+    configErrorsShown.set(key, message);
+    if (configErrorsShown.size > MAX_TRACKED_CONFIG_ERRORS) {
+      configErrorsShown.delete(configErrorsShown.keys().next().value);
+    }
+    return !repeated;
+  }
   pi.setLabel(EXTENSION_LABEL);
 
   pi.registerTool({
@@ -364,13 +378,12 @@ export default function workspaceGovernance(pi) {
     let loaded;
     try {
       loaded = await loadProjectConfig(ctx.cwd);
+      configErrorsShown.delete(projectId(ctx.cwd));
     } catch (error) {
-      const key = `${ctx.cwd}:${error instanceof Error ? error.message : String(error)}`;
-      if (!configErrorsShown.has(key)) {
-        configErrorsShown.add(key);
+      const message = error instanceof Error ? error.message : String(error);
+      if (shouldNotifyConfigError(ctx.cwd, message)) {
         ctx.ui.notify(
-          `Workspace Governance is inactive because its config is invalid: ` +
-            `${error instanceof Error ? error.message : String(error)}`,
+          `Workspace Governance is inactive because its config is invalid: ${message}`,
           "warning",
         );
       }
@@ -378,7 +391,7 @@ export default function workspaceGovernance(pi) {
         block: true,
         reason:
           `Workspace Governance blocked this write because ${CONFIG_RELATIVE_PATH} is invalid. ` +
-          `${error instanceof Error ? error.message : String(error)}`,
+          message,
       };
     }
 

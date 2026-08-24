@@ -14,6 +14,7 @@ import {
   resolveLocalTarget,
   splitFileName,
   suggestFilename,
+  unwrapWritePath,
 } from "../src/core.js";
 
 test("public defaults are inert until a project opts in", () => {
@@ -143,3 +144,65 @@ test("real filesystem containment detects a symlinked directory escape", async (
     false,
   );
 });
+
+test("filename suggestions preserve location and suffix and are idempotent across generated inputs", () => {
+  const cwd = path.resolve("/tmp/property-workspace");
+  const config = normalizeConfig({
+    ...AUTOMATIC_PROJECT_CONFIG,
+    naming: { ...AUTOMATIC_PROJECT_CONFIG.naming, maxFilenameLength: 72 },
+  });
+  const tokens = ["alpha", "Beta", "service", "worker", "éclair", "東京", "delta"];
+  const suffixes = [".js", ".test.ts", ".schema.json", ".py", ".rs", ".yaml"];
+  let seed = 0x5eed1234;
+  const next = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed;
+  };
+
+  for (let index = 0; index < 2000; index += 1) {
+    const count = 2 + (next() % 5);
+    const selected = [];
+    for (let tokenIndex = 0; tokenIndex < count; tokenIndex += 1) {
+      selected.push(tokens[next() % tokens.length]);
+    }
+    if (index % 3 === 0) selected.push(selected[0]);
+    const separator = ["-", "_", " "][next() % 3];
+    const version = index % 4 === 0 ? `.v${1 + (index % 20)}` : "";
+    const suffix = suffixes[next() % suffixes.length];
+    const target = path.join(cwd, "src", `module-${index % 9}`, `${selected.join(separator)}${version}${suffix}`);
+    const before = splitFileName(path.basename(target));
+    const suggestion = suggestFilename(cwd, target, config);
+    if (!suggestion) continue;
+
+    const after = splitFileName(suggestion.suggestedName);
+    assert.equal(path.dirname(suggestion.suggestedPath), path.dirname(target));
+    assert.ok(suggestion.suggestedName.length <= config.naming.maxFilenameLength);
+    assert.equal(after.suffix, before.suffix.toLocaleLowerCase());
+    assert.equal(after.version, before.version);
+    assert.equal(suggestFilename(cwd, suggestion.suggestedPath, config), null);
+  }
+});
+
+test("write path unwrapping rejects virtual targets and accepts hashline filesystem paths", () => {
+  assert.equal(unwrapWritePath("[src/model.js#A1B2]"), "src/model.js");
+  assert.equal(unwrapWritePath("  src/model.js  "), "src/model.js");
+  assert.equal(unwrapWritePath("xd://lsp"), null);
+  assert.equal(unwrapWritePath("archive.zip::member.js"), null);
+  assert.equal(unwrapWritePath("bad\u0000name.js"), null);
+  assert.equal(unwrapWritePath(null), null);
+});
+
+test(
+  "Windows absolute, UNC, and device paths outside the workspace are rejected",
+  { skip: process.platform !== "win32" },
+  () => {
+    const separator = path.win32.sep;
+    const cwd = path.resolve(["D:", "workspace"].join(separator));
+    const drivePath = ["C:", "outside", "file.js"].join(separator);
+    const uncPath = `${separator}${separator}${["server", "share", "file.js"].join(separator)}`;
+    const devicePath = `${separator}${separator}?${separator}${drivePath}`;
+    assert.equal(resolveLocalTarget(cwd, drivePath), null);
+    assert.equal(resolveLocalTarget(cwd, uncPath), null);
+    assert.equal(resolveLocalTarget(cwd, devicePath), null);
+  },
+);

@@ -16,12 +16,14 @@ const requiredRootFiles = new Set([
   "package.json",
 ]);
 const ignoredRepositoryDirectories = new Set([
+  ".acceptance-workspace",
   ".git",
   "coverage",
   "node_modules",
   "omp-workspace-governance-public-v0.1.0",
 ]);
 const allowedDirectories = new Map([
+  [".github", new Set([".yml", ".yaml"])],
   ["src", new Set([".js"])],
   ["tests", new Set([".js"])],
   ["scripts", new Set([".mjs"])],
@@ -68,6 +70,7 @@ async function walk(directory, relative = "") {
   const entries = await fs.readdir(directory, { withFileTypes: true });
   for (const entry of entries) {
     const relativePath = relative ? path.posix.join(relative, entry.name) : entry.name;
+    if (!relative && ignoredRepositoryDirectories.has(entry.name)) continue;
     const absolutePath = path.join(directory, entry.name);
     const stat = await fs.lstat(absolutePath);
 
@@ -77,7 +80,6 @@ async function walk(directory, relative = "") {
     }
 
     if (stat.isDirectory()) {
-      if (!relative && ignoredRepositoryDirectories.has(entry.name)) continue;
       const top = relativePath.split("/")[0];
       if (!allowedDirectories.has(top)) {
         errors.push(`${relativePath}/: unexpected directory`);

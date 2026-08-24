@@ -6,80 +6,15 @@ import test from "node:test";
 
 import workspaceGovernance from "../src/index.js";
 import { AUTOMATIC_PROJECT_CONFIG } from "../src/core.js";
+import { listHistoryEntries } from "../src/history.js";
+import {
+  emit,
+  makeContext,
+  makePi,
+  makeProject,
+  simulateSuccessfulWrite,
+} from "./test-helpers.js";
 
-function makeSchema() {
-  return {
-    optional() {
-      return this;
-    },
-  };
-}
-
-function makePi() {
-  const handlers = new Map();
-  const tools = new Map();
-  const commands = new Map();
-  return {
-    handlers,
-    tools,
-    commands,
-    zod: {
-      string: () => makeSchema(),
-      array: () => makeSchema(),
-      object: () => makeSchema(),
-    },
-    setLabel() {},
-    on(name, handler) {
-      const list = handlers.get(name) ?? [];
-      list.push(handler);
-      handlers.set(name, list);
-    },
-    registerTool(definition) {
-      tools.set(definition.name, definition);
-    },
-    registerCommand(name, definition) {
-      commands.set(name, definition);
-    },
-  };
-}
-
-function makeContext(cwd) {
-  const notifications = [];
-  return {
-    cwd,
-    notifications,
-    ui: {
-      notify(message, type) {
-        notifications.push({ message, type });
-      },
-    },
-  };
-}
-
-async function emit(pi, name, event, ctx) {
-  let result;
-  for (const handler of pi.handlers.get(name) ?? []) {
-    const next = await handler(event, ctx);
-    if (next !== undefined) result = next;
-  }
-  return result;
-}
-
-async function makeProject(automatic = true) {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "wg-extension-test-"));
-  const cwd = path.join(root, "workspace");
-  const historyBase = path.join(root, "history");
-  await fs.mkdir(path.join(cwd, ".omp"), { recursive: true });
-  await fs.mkdir(path.join(cwd, "src"), { recursive: true });
-  const config = JSON.parse(JSON.stringify(AUTOMATIC_PROJECT_CONFIG));
-  config.lifecycle.externalArchiveRoot = historyBase;
-  config.lifecycle.autoArchiveVersionedSiblings = automatic;
-  await fs.writeFile(
-    path.join(cwd, ".omp", "workspace-governance.json"),
-    `${JSON.stringify(config, null, 2)}\n`,
-  );
-  return { root, cwd, historyBase };
-}
 
 test("filename policy blocks repeated public-generic namespaces", async (t) => {
   const project = await makeProject();
@@ -288,6 +223,92 @@ test("an invalid opt-in config fails closed for native writes", async (t) => {
   assert.match(result.reason, /is invalid/i);
 });
 
+test("config errors are deduplicated until the project recovers", async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "wg-config-recovery-test-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const configPath = path.join(root, ".omp", "workspace-governance.json");
+  await fs.mkdir(path.dirname(configPath), { recursive: true });
+  await fs.writeFile(configPath, "{not-json\n");
+  const pi = makePi();
+  workspaceGovernance(pi);
+  const ctx = makeContext(root);
+  const attempt = (toolCallId) =>
+    emit(
+      pi,
+      "tool_call",
+      {
+        type: "tool_call",
+        toolCallId,
+        toolName: "write",
+        input: { path: "src/new.js", content: "export {};\n" },
+      },
+      ctx,
+    );
+
+  assert.equal((await attempt("invalid-1")).block, true);
+  assert.equal((await attempt("invalid-2")).block, true);
+  assert.equal(ctx.notifications.length, 1);
+
+  await fs.writeFile(configPath, `${JSON.stringify(AUTOMATIC_PROJECT_CONFIG, null, 2)}\n`);
+  assert.equal(await attempt("valid"), undefined);
+  await fs.writeFile(configPath, "{not-json\n");
+  assert.equal((await attempt("invalid-3")).block, true);
+  assert.equal(ctx.notifications.length, 2);
+});
+
+test("replacement plans are isolated between extension registrations", async (t) => {
+  const project = await makeProject(false);
+  t.after(() => fs.rm(project.root, { recursive: true, force: true }));
+  const oldPath = path.join(project.cwd, "src", "legacy-selector.js");
+  const replacementPath = path.join(project.cwd, "src", "model-selector.js");
+  await fs.writeFile(oldPath, "export function legacySelector() {}\n");
+  const first = makePi();
+  const second = makePi();
+  workspaceGovernance(first);
+  workspaceGovernance(second);
+  const ctx = makeContext(project.cwd);
+
+  await first.tools.get("workspace_replacement_plan").execute(
+    "isolated-plan",
+    {
+      replacement: "src/model-selector.js",
+      supersedes: ["src/legacy-selector.js"],
+      summary: "Replace the legacy selector.",
+    },
+    undefined,
+    undefined,
+    ctx,
+  );
+  const input = { path: "src/model-selector.js", content: "export function modelSelector() {}\n" };
+  assert.equal(
+    await emit(
+      second,
+      "tool_call",
+      { type: "tool_call", toolCallId: "isolated-write", toolName: "write", input },
+      ctx,
+    ),
+    undefined,
+  );
+  await fs.writeFile(replacementPath, input.content);
+  assert.equal(
+    await emit(
+      second,
+      "tool_result",
+      {
+        type: "tool_result",
+        toolCallId: "isolated-write",
+        toolName: "write",
+        input,
+        content: [{ type: "text", text: "written" }],
+        isError: false,
+      },
+      ctx,
+    ),
+    undefined,
+  );
+  assert.equal(await fs.readFile(oldPath, "utf8"), "export function legacySelector() {}\n");
+});
+
 test("enabled governance blocks writes through a symlinked directory", async (t) => {
   const project = await makeProject();
   t.after(() => fs.rm(project.root, { recursive: true, force: true }));
@@ -323,4 +344,154 @@ test("enabled governance blocks writes through a symlinked directory", async (t)
 
   assert.equal(result.block, true);
   assert.match(result.reason, /symlink/);
+});
+
+test("nearest-older mode archives only the closest prior version", async (t) => {
+  const project = await makeProject();
+  t.after(() => fs.rm(project.root, { recursive: true, force: true }));
+  project.config.lifecycle.versionedSiblingMode = "nearest-older";
+  await fs.writeFile(
+    path.join(project.cwd, ".omp", "workspace-governance.json"),
+    `${JSON.stringify(project.config, null, 2)}\n`,
+  );
+  await fs.writeFile(path.join(project.cwd, "src", "worker.v1.js"), "v1\n");
+  await fs.writeFile(path.join(project.cwd, "src", "worker.v2.js"), "v2\n");
+  const pi = makePi();
+  workspaceGovernance(pi);
+
+  const result = await simulateSuccessfulWrite(pi, makeContext(project.cwd), {
+    toolCallId: "nearest-write",
+    targetPath: "src/worker.v3.js",
+    content: "v3\n",
+  });
+  assert.equal(result.before, undefined);
+  assert.match(result.after.content.at(-1).text, /archived 1 superseded file/);
+  assert.equal(await fs.readFile(path.join(project.cwd, "src", "worker.v1.js"), "utf8"), "v1\n");
+  await assert.rejects(fs.access(path.join(project.cwd, "src", "worker.v2.js")));
+});
+
+test("candidate caps preserve every old version and append a warning", async (t) => {
+  const project = await makeProject();
+  t.after(() => fs.rm(project.root, { recursive: true, force: true }));
+  project.config.lifecycle.maxCandidatesPerWrite = 1;
+  await fs.writeFile(
+    path.join(project.cwd, ".omp", "workspace-governance.json"),
+    `${JSON.stringify(project.config, null, 2)}\n`,
+  );
+  await fs.writeFile(path.join(project.cwd, "src", "capped.v1.js"), "v1\n");
+  await fs.writeFile(path.join(project.cwd, "src", "capped.v2.js"), "v2\n");
+  const pi = makePi();
+  workspaceGovernance(pi);
+
+  const result = await simulateSuccessfulWrite(pi, makeContext(project.cwd), {
+    toolCallId: "capped-write",
+    targetPath: "src/capped.v3.js",
+    content: "v3\n",
+  });
+  assert.match(result.after.content.at(-1).text, /above maxCandidatesPerWrite=1/);
+  assert.equal(await fs.readFile(path.join(project.cwd, "src", "capped.v1.js"), "utf8"), "v1\n");
+  assert.equal(await fs.readFile(path.join(project.cwd, "src", "capped.v2.js"), "utf8"), "v2\n");
+});
+
+test("concurrent successful writes serialize archive updates per project", async (t) => {
+  const project = await makeProject();
+  t.after(() => fs.rm(project.root, { recursive: true, force: true }));
+  const pi = makePi();
+  workspaceGovernance(pi);
+  const ctx = makeContext(project.cwd);
+  const writes = [
+    { id: "parallel-alpha", path: "src/alpha.v2.js", old: "src/alpha.v1.js" },
+    { id: "parallel-beta", path: "src/beta.v2.js", old: "src/beta.v1.js" },
+  ];
+
+  for (const write of writes) {
+    await fs.writeFile(path.join(project.cwd, write.old), `${write.old}\n`);
+    const input = { path: write.path, content: `${write.path}\n` };
+    assert.equal(
+      await emit(
+        pi,
+        "tool_call",
+        { type: "tool_call", toolCallId: write.id, toolName: "write", input },
+        ctx,
+      ),
+      undefined,
+    );
+    await fs.writeFile(path.join(project.cwd, write.path), input.content);
+  }
+
+  const results = await Promise.all(
+    writes.map((write) => {
+      const input = { path: write.path, content: `${write.path}\n` };
+      return emit(
+        pi,
+        "tool_result",
+        {
+          type: "tool_result",
+          toolCallId: write.id,
+          toolName: "write",
+          input,
+          content: [{ type: "text", text: "written" }],
+          isError: false,
+        },
+        ctx,
+      );
+    }),
+  );
+  assert.equal(results.length, 2);
+  for (const write of writes) await assert.rejects(fs.access(path.join(project.cwd, write.old)));
+  const history = await listHistoryEntries(project.cwd, project.config);
+  assert.equal(history.entries.length, 2);
+});
+
+test("replacement plans reject disabled, excluded, excessive, and unsafe paths", async (t) => {
+  const project = await makeProject(false);
+  t.after(() => fs.rm(project.root, { recursive: true, force: true }));
+  const pi = makePi();
+  workspaceGovernance(pi);
+  const ctx = makeContext(project.cwd);
+  const plan = pi.tools.get("workspace_replacement_plan");
+  const configPath = path.join(project.cwd, ".omp", "workspace-governance.json");
+  const oldPath = path.join(project.cwd, "src", "old.js");
+  const excludedPath = path.join(project.cwd, ".omp", "excluded.js");
+  await fs.writeFile(oldPath, "old\n");
+  await fs.writeFile(excludedPath, "excluded\n");
+
+  project.config.enabled = false;
+  await fs.writeFile(configPath, `${JSON.stringify(project.config, null, 2)}\n`);
+  await assert.rejects(
+    plan.execute(
+      "disabled-plan",
+      { replacement: "src/new.js", supersedes: ["src/old.js"] },
+      undefined,
+      undefined,
+      ctx,
+    ),
+    /disabled/,
+  );
+  project.config.enabled = true;
+  await fs.writeFile(configPath, `${JSON.stringify(project.config, null, 2)}\n`);
+
+  const execute = (replacement, supersedes) =>
+    plan.execute(
+      "invalid-plan",
+      { replacement, supersedes },
+      undefined,
+      undefined,
+      ctx,
+    );
+  await assert.rejects(execute("../outside.js", ["src/old.js"]), /ordinary file inside/);
+  await assert.rejects(execute(".omp/new.js", ["src/old.js"]), /excluded by policy/);
+  await assert.rejects(execute("src/new.js", []), /at least one existing file/);
+  await assert.rejects(
+    execute("src/new.js", Array.from({ length: 6 }, () => "src/old.js")),
+    /maxCandidatesPerWrite/,
+  );
+  await assert.rejects(execute("src/new.js", [""]), /non-empty paths/);
+  await assert.rejects(execute("src/new.js", ["../outside.js"]), /outside the workspace/);
+  await assert.rejects(execute("src/new.js", ["src/new.js"]), /cannot supersede itself/);
+  await assert.rejects(execute("src/new.js", [".omp/excluded.js"]), /excluded by policy/);
+  await assert.rejects(execute("src/new.js", ["src/missing.js"]), /not an existing regular file/);
+
+  const staged = await execute("src/new.js", ["src/old.js", "src/old.js"]);
+  assert.deepEqual(staged.details.supersedes, ["src/old.js"]);
 });
