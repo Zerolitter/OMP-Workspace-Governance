@@ -1,515 +1,246 @@
 <div align="center">
 
-<table>
-<tr>
-<td width="16%" align="center" valign="middle">
-<h1>🛡️</h1>
-<p><strong>POLICY<br>PROVENANCE<br>RECOVERY</strong></p>
-</td>
-<td width="58%" align="left" valign="middle">
-<h1>OMP Workspace Governance</h1>
-<p><strong>Keep the workspace current. Keep history recoverable.</strong></p>
-<p>Deterministic filename policy and verified replacement history for AI-authored workspaces.</p>
-</td>
-<td width="26%" align="center" valign="middle">
-<h3>📝 → 🗄️ → ♻️</h3>
-<p><strong>WRITE · VERIFY · RESTORE</strong></p>
-<p><code>OPT-IN</code> · <code>LOCAL</code></p>
-</td>
-</tr>
-</table>
+# OMP Workspace Governance
 
-<p>
-<a href="https://omp.sh/"><img src="https://img.shields.io/badge/OMP-18.x-123866" alt="OMP 18.x"></a>&nbsp;
-<a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-20%2B-0D7A5F?logo=node.js&amp;logoColor=white" alt="Node.js 20+"></a>&nbsp;
-<a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-2563A8.svg" alt="Apache 2.0 license"></a>&nbsp;
-<a href="https://github.com/Zerolitter/OMP-Workspace-Governance/actions/workflows/ci.yml"><img src="https://github.com/Zerolitter/OMP-Workspace-Governance/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
-</p>
+**Keep the workspace current. Keep history recoverable.**
+
+Deterministic filename policy and verified replacement history for AI-authored workspaces.
+
+[![OMP 18.x](https://img.shields.io/badge/OMP-18.x-123866)](https://omp.sh/)
+[![Node.js 20+](https://img.shields.io/badge/Node.js-20%2B-0D7A5F?logo=node.js&logoColor=white)](https://nodejs.org/)
+[![Apache 2.0 license](https://img.shields.io/badge/License-Apache%202.0-2563A8.svg)](./LICENSE)
+[![CI status](https://github.com/Zerolitter/OMP-Workspace-Governance/actions/workflows/ci.yml/badge.svg)](https://github.com/Zerolitter/OMP-Workspace-Governance/actions/workflows/ci.yml)
+
+`OPT-IN` · `LOCAL` · `WRITE → VERIFY → RESTORE`
 
 </div>
 
 > [!IMPORTANT]
-> The extension contains no project files and makes no network or external model calls.<br>
+> The extension contains no project files and makes no network or external model calls.
 > It ships generic source, synthetic tests, example configuration, and documentation only.
 
 ---
 
-## 🧠 Bundled agent skill
+## Contents
 
-Linking the extension also exposes the [`workspace-governance`](skills/workspace-governance/SKILL.md) skill.
-
-OMP loads it on demand when an agent works with governed filenames, replacement plans, archive IDs, restores, pruning, or scanner exclusions.
-
-| Discovery | Usage |
-|---|---|
-| Automatic when the skill description matches the task | Ask naturally about naming, replacing, archiving, or restoring files |
-| Explicit through OMP's skill command | `/skill:workspace-governance` |
-
-The skill teaches the operational workflow, including when to call `workspace_replacement_plan`, why superseded files must not be deleted manually, and which tool results prove that verified archival completed.
-
-<table>
-<tr>
-<td width="50%" valign="top">
-<h2>🔵 Why this helps</h2>
-<ul>
-<li>🔵 Smaller active file sets for faster scans, diagnostics, language servers, and search.</li>
-<li>🔵 One obvious current artifact instead of several stale candidates.</li>
-<li>🔵 Cleaner filenames for prompts, reviews, commits, and logs.</li>
-<li>🔵 Human-readable history plus machine-readable JSONL provenance.</li>
-<li>🔵 SHA-256 verification before an old active file is removed.</li>
-<li>🔵 Restoration by archive ID and dry-run retention pruning.</li>
-<li>🔵 No telemetry, network requests, or external model calls for summaries.</li>
-</ul>
-</td>
-<td width="50%" valign="top">
-<h2>🟢 Safety model</h2>
-<ul>
-<li>🟢 Disabled until a project creates <code>.omp/workspace-governance.json</code>.</li>
-<li>🟢 Uses <code>tool_call</code> and <code>tool_result</code> hooks around OMP's native <code>write</code>.</li>
-<li>🟢 Old files move only after confirmed write success and SHA-256 verification.</li>
-<li>🟢 Containment checks reject symlinked path escapes.</li>
-<li>🟢 Oversized, excluded, missing, symlinked, and non-regular files are preserved.</li>
-<li>🟢 Pruning defaults to a dry run.</li>
-<li>🟢 Forced restore first creates a verified safety archive.</li>
-</ul>
-</td>
-</tr>
-</table>
+- [What it does](#what-it-does)
+- [Why it helps](#why-it-helps)
+- [Safety model](#safety-model)
+- [Bundled agent skill](#bundled-agent-skill)
+- [Filename policy](#filename-policy)
+- [Superseded-file lifecycle](#superseded-file-lifecycle)
+- [Declaring a renamed replacement](#declaring-a-renamed-replacement)
+- [Archive and provenance](#archive-and-provenance)
+- [Deterministic summaries](#deterministic-summaries)
+- [Install](#install)
+- [Initialize](#initialize)
+- [Commands](#commands)
+- [Restore](#restore)
+- [Retention](#retention)
+- [Configuration](#configuration)
+- [Version sibling strategies](#version-sibling-strategies)
+- [Scanner exclusions](#scanner-exclusions)
+- [Privacy and public-release controls](#privacy-and-public-release-controls)
+- [Development](#development)
+- [Compatibility](#compatibility)
+- [License and community](#license-and-community)
 
 ---
 
-# ⚙️ What it does
+## What it does
 
-The extension keeps OMP's native write path in control.
-
-Governance adds policy **around** that write and only archives an old file when replacement intent is deterministic.
+OMP Workspace Governance sits **around** OMP's native `write` tool — it never replaces it. Policy is applied before a write, and archival only happens after a write succeeds, so failures never leave the workspace in a half-migrated state.
 
 ```mermaid
 flowchart LR
+    A["Write request"] --> B{"Filename policy"}
+    B -- fails --> X["Blocked / warned"]
+    B -- passes --> C["Native OMP write"]
+    C --> D{"Write result"}
+    D -- failed --> E["Old files untouched"]
+    D -- success --> F{"Replacement signal?"}
+    F -- versioned sibling --> G["Automatic supersession"]
+    F -- declared plan --> H["workspace_replacement_plan"]
+    G --> I["Verified archival"]
+    H --> I
 
-    A["① REQUEST<br/><br/>📝 Native OMP<br/>write request"]
+    classDef neutral fill:#161b22,stroke:#8b949e,color:#f0f6fc;
+    classDef policy fill:#102440,stroke:#58a6ff,color:#f0f6fc;
+    classDef write fill:#0b2d24,stroke:#3fb950,color:#f0f6fc;
+    classDef fail fill:#3a151b,stroke:#f85149,color:#f0f6fc;
+    classDef signal fill:#251a38,stroke:#a371f7,color:#f0f6fc;
+    classDef archive fill:#33280d,stroke:#d29922,color:#f0f6fc;
 
-    subgraph P["② NAMING POLICY"]
-        direction TB
-        B["🛡️ New filename policy<br/><br/>Block or warn on<br/>repeated namespace<br/>and semantic tokens"]
-        C["✏️ Native OMP write<br/>runs normally"]
-    end
-
-    subgraph R["③ NATIVE WRITE RESULT"]
-        direction TB
-        D{"Native write<br/>result"}
-        E["❌ Failed write"]
-        F["🔒 Old files remain<br/>untouched"]
-        G["✅ Successful write"]
-    end
-
-    subgraph S["④ CONFIRMED REPLACEMENT"]
-        direction TB
-        H{"Confirmed<br/>replacement<br/>signal?"}
-    end
-
-    subgraph C2["⑤ AFTER SUCCESS"]
-        direction TB
-        I["🔁 Automatic versioned sibling<br/><br/>worker.v2.js<br/>supersedes<br/>worker.v1.js"]
-        J["📋 Explicit renamed replacement<br/><br/>workspace_replacement_plan"]
-    end
-
-    subgraph AR["⑥ ARCHIVE & HISTORY"]
-        direction TB
-        K["📁 Copy old file to history<br/><br/>↓<br/><br/>🔐 Verify SHA-256<br/><br/>↓<br/><br/>📄 Write entry metadata<br/><br/>↓<br/><br/>🗑️ Remove old active copy<br/><br/>↓<br/><br/>📖 Append HISTORY.md<br/>+ manifest.jsonl"]
-    end
-
-    A --> B
-    B --> C
-    C --> D
-
-    D -- failed --> E
-    E --> F
-
-    D -- success --> G
-    G --> H
-
-    H -- versioned sibling --> I
-    H -- declared rename --> J
-
-    I --> K
-    J --> K
-
-    classDef request fill:#0d2038,stroke:#58a6ff,color:#f0f6fc,stroke-width:2px;
-    classDef policy fill:#102440,stroke:#58a6ff,color:#f0f6fc,stroke-width:2px;
-    classDef write fill:#0b2d24,stroke:#3fb950,color:#f0f6fc,stroke-width:2px;
-    classDef fail fill:#3a151b,stroke:#f85149,color:#f0f6fc,stroke-width:2px;
-    classDef neutral fill:#161b22,stroke:#8b949e,color:#f0f6fc,stroke-width:2px;
-    classDef signal fill:#251a38,stroke:#a371f7,color:#f0f6fc,stroke-width:2px;
-    classDef archive fill:#33280d,stroke:#d29922,color:#f0f6fc,stroke-width:2px;
-
-    class A request;
+    class A neutral;
     class B policy;
-    class C,D,G write;
-    class E fail;
-    class F neutral;
-    class H,I,J signal;
-    class K archive;
-
-    style P fill:#0d1117,stroke:#234e7c,stroke-width:1px
-    style R fill:#0d1117,stroke:#236b48,stroke-width:1px
-    style S fill:#0d1117,stroke:#64428f,stroke-width:1px
-    style C2 fill:#0d1117,stroke:#64428f,stroke-width:1px
-    style AR fill:#0d1117,stroke:#8a6819,stroke-width:1px
+    class C,D write;
+    class X,E fail;
+    class F,G,H signal;
+    class I archive;
 ```
 
 > [!NOTE]
-> Similar filenames do not prove that one file replaces another.
-> Governance acts only on a versioned sibling rule or an explicit `workspace_replacement_plan`.
+> Similar filenames are not evidence that one file replaces another. Governance only acts on a versioned-sibling rule or an explicit `workspace_replacement_plan` — never on name similarity.
 
----
+## Why it helps
 
-# 🏷️ Filename policy
+- Smaller active file sets — faster scans, diagnostics, language servers, and search.
+- One obvious current artifact instead of several stale candidates.
+- Cleaner filenames in prompts, reviews, commits, and logs.
+- Human-readable history (`HISTORY.md`) plus machine-readable provenance (`manifest.jsonl`).
+- SHA-256 verification before any old active file is removed.
+- Restoration by archive ID, with dry-run retention pruning.
+- No telemetry, network requests, or external model calls.
 
-The directory is treated as the namespace.
+## Safety model
+
+- Disabled by default — activates only after a project creates `.omp/workspace-governance.json`.
+- Hooks into `tool_call` / `tool_result` around OMP's native `write` — it doesn't intercept anything else.
+- Old files are archived only after the replacement write is confirmed successful *and* SHA-256 verified.
+- Containment checks reject symlinked path escapes.
+- Oversized, excluded, missing, symlinked, and non-regular files are always preserved as-is.
+- Pruning defaults to a dry run — nothing is deleted without `--apply`.
+- A forced restore creates a verified safety archive of the current file first.
+
+## Bundled agent skill
+
+Linking the extension exposes the [`workspace-governance`](./skills/workspace-governance/SKILL.md) skill. OMP loads it on demand when an agent works with governed filenames, replacement plans, archive IDs, restores, pruning, or scanner exclusions.
+
+| Discovery | How |
+|---|---|
+| Automatic | Triggered when the skill description matches the task at hand |
+| Explicit | `/skill:workspace-governance` |
+
+The skill teaches the operational workflow: when to call `workspace_replacement_plan`, why superseded files must never be deleted manually, and which tool results prove a verified archive completed.
+
+## Filename policy
+
+The containing directory is treated as the namespace, so the filename shouldn't repeat it.
 
 <table>
-<tr>
-<td width="50%" valign="top">
-<h3>🔴 Avoid</h3>
-<pre><code>local-service/
+<tr><th>Avoid</th><th>Prefer</th></tr>
+<tr><td>
+
+```
+local-service/
 └── model/
-    └── local-service-model-agent-agent-request.v1.py</code></pre>
-<p>The path already provides:</p>
-<pre><code>local-service/model/</code></pre>
-<p>Repeating that namespace in the filename adds noise.</p>
-</td>
-<td width="50%" valign="top">
-<h3>🟢 Prefer</h3>
-<pre><code>local-service/
+    └── local-service-model-agent-agent-request.v1.py
+```
+The path already says `local-service/model/` — repeating it in the filename is noise.
+</td><td>
+
+```
+local-service/
 └── model/
-    └── agent-request.v1.py</code></pre>
-<p>The directory provides context.</p>
-<p>The filename identifies the artifact.</p>
-</td>
-</tr>
+    └── agent-request.v1.py
+```
+The directory supplies context; the filename identifies the artifact.
+</td></tr>
 </table>
 
 The policy:
 
-- removes repeated semantic tokens;
-- removes namespace already supplied by parent directories;
+- removes repeated semantic tokens and namespace already supplied by parent directories;
 - prefers lowercase kebab-case for new files;
-- preserves version and compound suffixes such as `.v2.py`, `.test.ts`, and `.schema.json`;
-- exempts conventional names such as `README.md`, `package.json`, `index.ts`, and `__init__.py`;
+- preserves version and compound suffixes such as `.v2.py`, `.test.ts`, `.schema.json`;
+- exempts conventional names — `README.md`, `package.json`, `index.ts`, `__init__.py`;
 - never renames an existing file automatically.
-
-Set:
 
 ```json
 {
-  "naming": {
-    "mode": "block"
-  }
+  "naming": { "mode": "block" }
 }
 ```
 
-`naming.mode` accepts:
-
-| Mode | Behavior |
+| `naming.mode` | Behavior |
 |---|---|
 | `block` | Reject a governed filename when policy fails |
 | `warn` | Report the problem but allow the write |
 | `off` | Disable filename enforcement |
 
----
+## Superseded-file lifecycle
 
-# 🔁 Superseded-file lifecycle
+Workspace Governance avoids fuzzy replacement guessing. There are exactly two deterministic replacement signals:
 
-Workspace Governance deliberately avoids fuzzy replacement guessing.
+**1. Automatic versioned sibling** — `worker.v1.js` → `worker.v2.js`. When automatic version lifecycle is enabled, a higher `.vN` sibling may supersede an older version, but only after the new write succeeds.
 
-There are only two deterministic replacement signals.
+**2. Explicit renamed replacement** — for files whose relationship can't be inferred from version numbers (e.g. `legacy-selector.js` → `model-selector.js`), the agent must declare the relationship with `workspace_replacement_plan` *before* writing the replacement.
 
-<table>
-<tr>
-<td width="50%" valign="top">
-<h3>🟣 Automatic versioned sibling</h3>
-<pre><code>worker.v1.js
-     ↓
-worker.v2.js</code></pre>
-<p>When automatic version lifecycle is enabled, a higher <code>.vN</code> sibling may supersede an older version.</p>
-<p>The new write must succeed before archival begins.</p>
-</td>
-<td width="50%" valign="top">
-<h3>🟣 Explicit renamed replacement</h3>
-<p>For files whose relationship cannot be proven from version structure:</p>
-<pre><code>legacy-selector.js
-        ↓
-model-selector.js</code></pre>
-<p>the agent declares the relationship with:</p>
-<p><code>workspace_replacement_plan</code></p>
-<p>before writing the replacement.</p>
-</td>
-</tr>
-</table>
-
-> [!WARNING]
-> `model-selector.js` looking similar to `legacy-model-selector.js` is not evidence that one replaces the other.
->
-> Similarity alone never authorizes archival.
-
----
-
-# 📋 Declaring a renamed replacement
-
-Call `workspace_replacement_plan`:
+## Declaring a renamed replacement
 
 ```json
 {
   "replacement": "src/model-selector.js",
-  "supersedes": [
-    "src/legacy-selector.js"
-  ],
+  "supersedes": ["src/legacy-selector.js"],
   "summary": "Previous selector implementation."
 }
 ```
 
-Then use OMP's normal `write` tool for:
+Then write `src/model-selector.js` with OMP's normal `write` tool. The plan itself moves nothing — it only records intent, and expires after a configured TTL. If the write fails, the old file is left untouched; only on success does the verified lifecycle run (see [Archive and provenance](#archive-and-provenance)).
 
-```text
-src/model-selector.js
+**Path resolution:** a bare basename like `legacy-selector.js` resolves beside the replacement; a path containing `/` or `\`, such as `src/legacy-selector.js`, resolves from the workspace root. Paths outside the workspace are rejected.
+
+## Archive and provenance
+
+External history is the recommended default:
+
+```
+~/.omp/workspace-governance/projects/<project-id>/
+├── HISTORY.md
+├── manifest.jsonl
+├── entries/
+│   └── <archive-id>.json
+└── files/
+    └── <original-relative-directory>/
+        └── <archive-id>__<old-name>.archived
 ```
 
-The plan itself moves nothing.
+| Active workspace | External history |
+|---|---|
+| Only current source stays active — agents, diagnostics, indexers, and language servers see one clean tree. | Older revisions remain fully recoverable without living inside the active scan tree. |
 
-```text
-replacement plan
-       │
-       ├── records intent
-       │
-       └── does not modify files
-                │
-                ▼
-          native OMP write
-                │
-        ┌───────┴────────┐
-        │                │
-      failed           success
-        │                │
-        ▼                ▼
- old file stays    verified lifecycle
+The project ID is derived from the normalized workspace root via SHA-256. The ledger stores project identifier, relative paths, bounded summaries, timestamps, file sizes, and hashes — it never stores the absolute workspace path or duplicates archived file contents inside ledger records. The `.archived` suffix keeps historical copies from being mistaken for active `.ts`, `.py`, `.java`, `.js`, and similar source files by other tooling.
+
+## Deterministic summaries
+
+No external model is used to summarize archived files. Summaries are generated locally by checking, in order: an `@summary:` marker → a Markdown heading → an early source comment → a declaration → a generic fallback. This makes history summaries deterministic, bounded, local, and reproducible.
+
+## Verified archival
+
+A superseded file is never deleted first — it's archived, verified, and only then removed:
+
 ```
-
-The plan expires after the configured TTL.
-
-### Path resolution
-
-A basename:
-
-```text
-legacy-selector.js
-```
-
-resolves beside the replacement.
-
-A path containing `/` or `\`:
-
-```text
-src/legacy-selector.js
-```
-
-resolves from the workspace root.
-
-Paths outside the workspace are rejected.
-
----
-
-# 🗄️ Archive and provenance
-
-External history is the recommended default.
-
-```text
-~/.omp/
-└── workspace-governance/
-    └── projects/
-        └── <project-id>/
-            ├── HISTORY.md
-            ├── manifest.jsonl
-            │
-            ├── entries/
-            │   └── <archive-id>.json
-            └── files/
-                └── <original-relative-directory>/
-                    └── <archive-id>__<old-name>.archived
-```
-
-<table>
-<tr>
-<td width="50%" valign="top">
-<h3>Active workspace</h3>
-<pre><code>project/
-├── src/
-│   └── worker.v3.js
-├── tests/
-└── package.json</code></pre>
-<p>Only current source remains active.</p>
-<p>Agents, diagnostics, indexers, and language servers see the current workspace.</p>
-</td>
-<td width="50%" valign="top">
-<h3>External history</h3>
-<pre><code>~/.omp/workspace-governance/
-└── projects/&lt;id&gt;/
-    └── files/
-        ├── ...worker.v1.js.archived
-        └── ...worker.v2.js.archived</code></pre>
-<p>Older revisions remain recoverable without staying inside the active scan tree.</p>
-</td>
-</tr>
-</table>
-
-The project ID is derived from the normalized workspace root using SHA-256.
-
-The ledger stores:
-
-- project identifier;
-- relative paths;
-- bounded summaries;
-- timestamps;
-- file sizes;
-- hashes.
-
-It does not store the absolute workspace path or duplicate archived file contents inside ledger records.
-
-The `.archived` suffix prevents common language tooling from treating historical copies as active `.ts`, `.py`, `.java`, `.js`, and similar source files.
-
----
-
-# 🔐 Verified archival
-
-A superseded file is not deleted first.
-
-The lifecycle is:
-
-```text
 successful replacement write
-            │
-            ▼
-┌──────────────────────────┐
-│ Copy old file to history │
-└────────────┬─────────────┘
-             ▼
-┌──────────────────────────┐
-│ Compute SHA-256           │
-└────────────┬─────────────┘
-             ▼
-┌──────────────────────────┐
-│ Verify archive copy      │
-└────────────┬─────────────┘
-             ▼
-┌──────────────────────────┐
-│ Write entry metadata     │
-└────────────┬─────────────┘
-             ▼
-┌──────────────────────────┐
-│ Remove old active copy   │
-└────────────┬─────────────┘
-             ▼
-┌──────────────────────────┐
-│ Append HISTORY.md        │
-│ + manifest.jsonl         │
-└──────────────────────────┘
+        │
+        ▼
+copy old file to history ──▶ compute SHA-256 ──▶ verify archive copy
+        │
+        ▼
+write entry metadata ──▶ remove old active copy ──▶ append HISTORY.md + manifest.jsonl
 ```
 
-If verification cannot complete, the old active file is preserved.
+If verification can't complete at any step, the old active file is preserved.
 
----
-
-# 📖 Deterministic summaries
-
-No external model is used to summarize archived files.
-
-The extension checks:
-
-```text
-@summary: marker
-       ↓
-Markdown heading
-       ↓
-early source comment
-       ↓
-declaration
-       ↓
-generic fallback
-```
-
-This makes history summaries:
-
-- deterministic;
-- bounded;
-- local;
-- reproducible.
-
----
-
-# 🚀 Install
-
-## 1 · Clone
+## Install
 
 ```bash
 git clone https://github.com/Zerolitter/OMP-Workspace-Governance.git
-```
-
-## 2 · Link
-
-```bash
 omp plugin link /absolute/path/to/OMP-Workspace-Governance
 ```
 
-## 3 · Restart OMP
-
 Restart the OMP session after linking a newly installed extension module.
 
----
+## Initialize
 
-# 🎛️ Initialize
+Governance is opt-in per project. Initialization creates only `<project>/.omp/workspace-governance.json` — the package itself stays generic and shared; each project owns its own policy.
 
-Governance is opt-in per project.
+| Mode | Command | Best for |
+|---|---|---|
+| Safe | `/wg-init` | Maximum control — filename governance active, renamed replacements must be explicitly declared |
+| Automatic | `/wg-init automatic` | Versioned working files — also archives older `.vN` siblings after successful replacement writes |
+| Workspace history | `/wg-init automatic workspace` | Projects that want history stored locally, inside `.workspace-history/` |
 
-<table>
-<tr>
-<td width="33%" valign="top">
-<h3>Safe</h3>
-<pre><code>/wg-init</code></pre>
-<p>Filename governance is active.</p>
-<p>Renamed replacements must be explicitly declared.</p>
-<p><strong>Best for:</strong> maximum control.</p>
-</td>
-<td width="33%" valign="top">
-<h3>Automatic</h3>
-<pre><code>/wg-init automatic</code></pre>
-<p>Also archives older <code>.vN</code> siblings after successful replacement writes.</p>
-<p><strong>Best for:</strong> versioned working files.</p>
-</td>
-<td width="33%" valign="top">
-<h3>Workspace history</h3>
-<pre><code>/wg-init automatic workspace</code></pre>
-<p>Stores history inside:</p>
-<pre><code>.workspace-history/</code></pre>
-<p><strong>Best for:</strong> projects that want history stored locally.</p>
-</td>
-</tr>
-</table>
-
-Initialization creates only:
-
-```text
-<project>/
-└── .omp/
-    └── workspace-governance.json
-```
-
-The package remains generic and shared.
-
-Each project owns its own policy.
-
----
-
-# ⌨️ Commands
+## Commands
 
 | Command | Purpose |
 |---|---|
@@ -522,70 +253,28 @@ Each project owns its own policy.
 | `/wg-rebuild-history` | Rebuild `HISTORY.md` from entry metadata |
 | `/wg-prune --days N [--apply]` | Preview or apply archive retention |
 
----
+## Restore
 
-# ♻️ Restore
-
-View recent history:
-
-```text
-/wg-history
+```bash
+/wg-history                       # view recent history
+/wg-restore <archive-id>          # restore an archive
+/wg-restore <archive-id> --force  # restore even if the destination already exists
 ```
 
-Restore an archive:
+A forced restore first creates a verified safety archive of the current destination, then restores the requested archive — so a bad restore is itself recoverable.
 
-```text
-/wg-restore <archive-id>
+## Retention
+
+```bash
+/wg-prune --days 30          # preview only — nothing is removed
+/wg-prune --days 30 --apply  # apply the reviewed pruning plan
 ```
 
-If the current destination already exists:
+Pruning is dry-run by default.
 
-```text
-/wg-restore <archive-id> --force
-```
+## Configuration
 
-Forced restore first creates a verified safety archive of the current destination.
-
-```text
-current destination
-        │
-        ▼
-verified safety archive
-        │
-        ▼
-requested archive restored
-```
-
----
-
-# 🧹 Retention
-
-Preview pruning:
-
-```text
-/wg-prune --days 30
-```
-
-Nothing is removed.
-
-Apply the reviewed pruning plan:
-
-```text
-/wg-prune --days 30 --apply
-```
-
-Pruning is deliberately dry-run by default.
-
----
-
-# 🔧 Configuration
-
-Start from:
-
-- [`examples/workspace-governance.safe.json`](examples/workspace-governance.safe.json)
-- [`examples/workspace-governance.automatic.json`](examples/workspace-governance.automatic.json)
-
-Example:
+Start from [`examples/workspace-governance.safe.json`](./examples/workspace-governance.safe.json) or [`examples/workspace-governance.automatic.json`](./examples/workspace-governance.automatic.json):
 
 ```json
 {
@@ -611,112 +300,41 @@ Example:
 |---|---|
 | `naming.mode` | `block`, `warn`, `off` |
 | `versionedSiblingMode` | `nearest-older`, `all-older` |
-| `externalArchiveRoot` | Absolute path or path beginning with `~/` |
+| `externalArchiveRoot` | Absolute path, or a path beginning with `~/` |
 | `historyFile` | Plain filename |
-| `manifestFile` | Plain filename |
+| `manifestFile` | Plain filename (must differ from `historyFile`) |
 
-`historyFile` and `manifestFile` must be distinct.
+## Version sibling strategies
 
----
+| `nearest-older` | `all-older` |
+|---|---|
+| `worker.v1.js`, `worker.v2.js` *(archived)*, `worker.v3.js` *(new)* — only the highest lower version is archived. Use when several historical or API versions may intentionally coexist. | `worker.v1.js`, `worker.v2.js`, `worker.v3.js` *(all archived)*, `worker.v4.js` *(new)* — all lower versions are archived, bounded by `maxCandidatesPerWrite`. Use when `.vN` represents revisions of the same active artifact. |
 
-# 🔢 Version sibling strategies
+## Scanner exclusions
 
-<table>
-<tr>
-<td width="50%" valign="top">
-<h3><code>nearest-older</code></h3>
-<pre><code>worker.v1.js
-worker.v2.js   ← archive
-worker.v3.js   ← new</code></pre>
-<p>Only the highest lower version is archived.</p>
-<p>Use when several historical or API versions may intentionally coexist.</p>
-</td>
-<td width="50%" valign="top">
-<h3><code>all-older</code></h3>
-<pre><code>worker.v1.js   ┐
-worker.v2.js   ├── archive
-worker.v3.js   ┘
-worker.v4.js   ← new</code></pre>
-<p>All lower versions are archived, bounded by <code>maxCandidatesPerWrite</code>.</p>
-<p>Use when <code>.vN</code> represents revisions of the same active artifact.</p>
-</td>
-</tr>
-</table>
+**External history** *(recommended)* keeps history completely outside the project — no scanner changes required.
 
----
+**Workspace history**, stored in `.workspace-history/`, ships with its own `.gitignore` and `.ignore` files. For tools that honor neither mechanism, exclude it manually:
 
-# 🌐 Scanner exclusions
-
-<table>
-<tr>
-<td width="50%" valign="top">
-<h3>🟢 External history</h3>
-<p><strong>Recommended.</strong></p>
-<p>History stays completely outside the project.</p>
-<p>No project scanner changes are required.</p>
-</td>
-<td width="50%" valign="top">
-<h3>🟡 Workspace history</h3>
-<p>Stored in:</p>
-<pre><code>.workspace-history/</code></pre>
-<p>The extension places <code>.gitignore</code> and <code>.ignore</code> files inside the history root.</p>
-</td>
-</tr>
-</table>
-
-For diagnostic tools that honor neither exclusion mechanism:
-
-```text
+```
 .workspace-history/**
 ```
 
-The extension also ignores common generated and vendor areas such as:
+The extension also ignores common generated and vendor directories: `.git/`, `.omp/`, `node_modules/`, `vendor/`, `dist/`, `build/`, `coverage/`, `target/`, `venv/`, `.venv/`.
 
-```text
-.git/
-.omp/
-node_modules/
-vendor/
-dist/
-build/
-coverage/
-target/
-venv/
-.venv/
-```
+## Privacy and public-release controls
 
----
-
-# 🔐 Privacy and public-release controls
-
-The public package contains no copied:
-
-- workspace;
-- project-specific path;
-- project file content;
-- prompt;
-- account data;
-- generated project history.
-
-Run:
+The public package contains no copied workspace, project-specific path, project file content, prompt, account data, or generated project history.
 
 ```bash
 npm run release:audit
 ```
 
-The release audit checks an allowlist and searches for common:
+The release audit checks an allowlist and searches for common private paths, secrets, database files, archives, and unexpected package contents.
 
-- private paths;
-- secrets;
-- database files;
-- archives;
-- unexpected package contents.
+[Privacy statement](./PRIVACY.md) · [Security policy](./SECURITY.md) · [Public release audit](./PUBLIC_RELEASE_AUDIT.md)
 
-[Privacy statement](PRIVACY.md) · [Security policy](SECURITY.md) · [Public release audit](PUBLIC_RELEASE_AUDIT.md)
-
----
-
-# 🧪 Development
+## Development
 
 ```bash
 npm test
@@ -726,21 +344,17 @@ npm pack --dry-run
 
 Tests use temporary synthetic workspaces only.
 
-CI covers:
-
 | Runtime | Platforms |
 |---|---|
 | Node.js 20 | Linux · Windows · macOS |
 | Node.js 22 | Linux · Windows · macOS |
 | Node.js 24 | Linux · Windows · macOS |
 
----
-
-# 🧩 Compatibility
+## Compatibility
 
 Version `0.1.1` targets the OMP 18.x extension model:
 
-```text
+```
 package omp.extensions
 pi.on("tool_call")
 pi.on("tool_result")
@@ -748,24 +362,20 @@ slash commands
 pi.registerTool
 ```
 
----
+## License and community
 
-# ⚖️ License and community
+Licensed under the [Apache License 2.0](./LICENSE).
 
-Licensed under the [Apache License 2.0](LICENSE).
-
-[Questions and ideas](https://github.com/Zerolitter/OMP-Workspace-Governance/issues) · [Changelog](CHANGELOG.md)
+[Questions and ideas](https://github.com/Zerolitter/OMP-Workspace-Governance/issues) · [Changelog](./CHANGELOG.md)
 
 > [!CAUTION]
-> OMP extensions run in-process and are not sandboxed.
-> Review filesystem extensions before installing them.
+> OMP extensions run in-process and are not sandboxed. Review filesystem extensions before installing them.
 
 ---
 
 <div align="center">
 
-### Keep the workspace current. Keep history recoverable.
-
-**Deterministic · Opt-in · Reversible**
+**Keep the workspace current. Keep history recoverable.**
+Deterministic · Opt-in · Reversible
 
 </div>
